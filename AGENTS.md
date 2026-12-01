@@ -25,7 +25,7 @@ requirements, discusses design and reviews pull requests. Read this file before 
 
 1. **Contracts.** Changing anything in `docs/contracts/` (or the public API of `kioku-core` it describes) needs its
    own issue and human approval first.
-2. **Pinned versions.** NSH is pinned to `v0.7.2`; `fsrs` to `=6.6.2`. Never upgrade either as a side effect.
+2. **Pinned versions.** NSH is pinned to `v0.7.2`; `fsrs` to `=7.0.0`. Never upgrade either as a side effect.
    An upgrade is its own issue: read the release's Breaking Changes, migrate, and pass all tests.
 3. **Framework bugs.** If NSH misbehaves, write a minimal reproduction and open an upstream issue at
    `longbridge/nsh`, linking it from our issue. Do not pile up workarounds; a workaround needs a comment linking

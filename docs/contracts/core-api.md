@@ -31,8 +31,9 @@ defines their behaviour. The app depends only on what is written here; changing 
 
 ## Studying
 
-- Scheduling uses `fsrs` `=6.6.2` with its default parameters until per-user optimisation exists. Desired
-  retention defaults to 0.9.
+- Scheduling uses `fsrs` `=7.0.0` (FSRS-7) with its default parameters until per-user optimisation exists.
+  Desired retention defaults to 0.9. When optimisation lands, it follows srs-benchmark's recommendation for
+  FSRS-7: recency weighting and scheduling penalties, where `fsrs` exposes them.
 - `next_due` returns due reviewed cards first (earliest `due_at` first), then new cards (oldest `created_at`
   first). `None` when neither exists. `next_due` never writes.
 - `NextDue` gives, for each rating, the due time that `answer` would produce with the same `now`.

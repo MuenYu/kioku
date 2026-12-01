@@ -17,8 +17,12 @@ Settled decisions. Changing one needs an issue and human approval.
 ## Core
 
 - Pure Rust crate, `kioku-core`, tested with `cargo test`.
-- Scheduling with `fsrs` (`fsrs-rs`) pinned to `=6.6.2`, the version Anki uses. Stored FSRS parameters record
-  the model version they belong to.
+- Scheduling with `fsrs` (`fsrs-rs`) pinned to `=7.0.0` (FSRS-7). Chosen because it is a stable release and
+  [srs-benchmark](https://github.com/open-spaced-repetition/srs-benchmark) shows optimised FSRS-7 beating
+  FSRS-6 on Log Loss, RMSE(bins) and AUC, and it models same-day reviews. FSRS-7 with default parameters is weaker
+  than optimised FSRS-6, so per-user parameter optimisation is a priority. Stored FSRS parameters record the model
+  version they belong to. Scheduling state is derived from review logs, so a future algorithm change needs no data
+  migration.
 - Local storage is SQLite. IDs are UUIDv7 strings; timestamps are Unix milliseconds (UTC).
 
 ## Data and sync

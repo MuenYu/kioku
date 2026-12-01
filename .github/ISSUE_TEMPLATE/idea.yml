@@ -1,0 +1,11 @@
+name: Idea
+description: A rough product opinion or draft. Agents discuss it but never implement it.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: As rough as you like.
+    validations:
+      required: true

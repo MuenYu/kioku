@@ -1,0 +1,24 @@
+name: Bug
+description: Something behaves wrongly.
+labels: ["bug", "needs-design"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and version

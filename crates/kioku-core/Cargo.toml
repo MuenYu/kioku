@@ -1,0 +1,9 @@
+[package]
+name = "kioku-core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

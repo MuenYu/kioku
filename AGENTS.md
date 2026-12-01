@@ -18,6 +18,10 @@ requirements, discusses design and reviews pull requests. Read this file before 
   on them with analysis or design proposals.
 - When you start, move the issue to `in-progress`; when your draft PR is up, move it to `needs-review`.
 - Every PR links its issue (`Fixes #N`), is opened as a draft, and states how it was verified.
+- Commit messages and PR titles follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+  `<type>(<scope>)!: <description>`. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`,
+  `ci`, `chore`, `revert`. Scopes are optional: `core`, `app`, `server`, `deps`. A breaking change adds `!` and a
+  `BREAKING CHANGE:` footer. CI checks every commit subject and the PR title.
 - If the acceptance criteria are ambiguous or conflict with `docs/decisions.md` or a contract, stop and ask on the
   issue instead of guessing.
 

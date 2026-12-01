@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::{
     Card, CardEdit, CardId, Deck, DeckId, DeckSummary, DueCard, ImportReport, MediaRef, Millis,
-    NewCard, Rating, ReviewOutcome, Result,
+    NewCard, Rating, Result, ReviewOutcome,
 };
 
 /// A collection stored in a directory: `collection.sqlite` plus `media/`.

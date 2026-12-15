@@ -40,7 +40,7 @@ const MIGRATIONS: readonly string[] = [
   // review. It is a cache of replaying the card's `review_log` (rule 9); `answer` writes it together with
   // `due_at`, which stays the column counts and `nextDue` query. `review_log.seq` orders a card's
   // reviews for replay, because several reviews can share one `reviewed_at`. Triggers make the log
-  // append-only (rule 3).
+  // append-only (rule 3); the insert trigger stops `INSERT OR REPLACE` from overwriting an entry.
   `
   ALTER TABLE cards ADD COLUMN fsrs_state TEXT CHECK (fsrs_state IS NULL OR json_valid(fsrs_state));
 
@@ -55,6 +55,12 @@ const MIGRATIONS: readonly string[] = [
   ) STRICT;
 
   CREATE INDEX review_log_by_card ON review_log (card_id, seq);
+
+  CREATE TRIGGER review_log_no_replace BEFORE INSERT ON review_log
+  WHEN EXISTS (SELECT 1 FROM review_log WHERE seq = NEW.seq)
+  BEGIN
+    SELECT RAISE(ABORT, 'review_log is append-only');
+  END;
 
   CREATE TRIGGER review_log_no_update BEFORE UPDATE ON review_log
   BEGIN

@@ -50,15 +50,39 @@ function withRawDb<T>(dir: string, fn: (db: DatabaseSync) => T): T {
   }
 }
 
-/** Everything `nextDue` or a rejected `answer` could change, as one comparable string. */
+/** The schema version and every row of every table, as one comparable string. */
 function snapshot(dir: string): string {
-  return withRawDb(dir, (db) =>
-    JSON.stringify({
-      cards: db.prepare("SELECT id, updated_at, due_at, fsrs_state, deleted_at FROM cards ORDER BY id").all(),
-      decks: db.prepare("SELECT id, updated_at, deleted_at FROM decks ORDER BY id").all(),
-      log: db.prepare("SELECT * FROM review_log ORDER BY seq").all(),
-    }),
-  );
+  return withRawDb(dir, (db) => {
+    const tables = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+      .all() as Array<{ name: string }>;
+    assert.deepEqual(
+      tables.map((table) => table.name),
+      ["cards", "decks", "review_log"],
+      "snapshot covers every table",
+    );
+    return JSON.stringify({
+      version: db.prepare("PRAGMA user_version").get(),
+      schema: db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all(),
+      rows: tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()]),
+    });
+  });
+}
+
+/**
+ * Runs `fn` while a second connection holds the database's write lock (`BEGIN IMMEDIATE`). Reads still
+ * work; any write `fn` causes fails once the collection's busy timeout runs out, so it surfaces as an
+ * `Err` instead of a silent change.
+ */
+function withWriteLock<T>(dir: string, fn: () => T): T {
+  return withRawDb(dir, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      return fn();
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  });
 }
 
 function logCount(dir: string, cardId: CardId): number {
@@ -194,10 +218,12 @@ describe("nextDue never writes (rule 8)", () => {
     const dueAt = ok(collection.answer(reviewed.id, Rating.Good, T0 + 2, 1_500)).dueAt;
 
     const before = snapshot(dir);
-    for (const now of [T0 + 3, dueAt, dueAt + 30 * DAY]) {
-      ok(collection.nextDue(null, now));
-      ok(collection.nextDue(deck.id, now));
-    }
+    withWriteLock(dir, () => {
+      for (const now of [T0 + 3, dueAt, dueAt + 30 * DAY]) {
+        ok(collection.nextDue(null, now));
+        ok(collection.nextDue(deck.id, now));
+      }
+    });
     assert.equal(snapshot(dir), before);
     assert.equal(logCount(dir, reviewed.id), 1);
     ok(collection.close());
@@ -296,7 +322,29 @@ describe("answer state equals review log replay (rule 9)", () => {
     withRawDb(dir, (db) => {
       assert.throws(() => db.exec("UPDATE review_log SET rating = 1"), /append-only/);
       assert.throws(() => db.exec("DELETE FROM review_log"), /append-only/);
+      // REPLACE deletes the conflicting row without firing the delete trigger; the insert trigger stops it.
+      assert.throws(
+        () => db.exec("INSERT OR REPLACE INTO review_log SELECT seq, card_id, 4, reviewed_at, duration_ms FROM review_log"),
+        /append-only/,
+      );
+      assert.throws(
+        () =>
+          db.exec(
+            `INSERT INTO review_log SELECT seq, card_id, 4, reviewed_at, duration_ms FROM review_log WHERE true
+             ON CONFLICT (seq) DO UPDATE SET rating = excluded.rating`,
+          ),
+        /append-only/,
+      );
+      assert.deepEqual(
+        db.prepare("SELECT rating FROM review_log").all().map((row) => row.rating),
+        [Rating.Good],
+      );
     });
+    // Appending still works.
+    const reopened = open(dir);
+    ok(reopened.answer(card.id, Rating.Hard, T0 + DAY, 0));
+    ok(reopened.close());
+    assert.equal(logCount(dir, card.id), 2);
   });
 });
 
@@ -457,6 +505,79 @@ describe("determinism", () => {
       now = Math.max(ok(collection.answer(card.id, rating, now, 0)).dueAt, now + MINUTE);
     }
     ok(collection.close());
+  });
+});
+
+describe("time 0 and whole-day shifts", () => {
+  /**
+   * Creates a card at `base` and answers each step at `base + offset`, returning each dueAt minus `base`.
+   * When the card is due, nextDue's prediction is checked against the answer too.
+   */
+  function run(base: number, steps: ReadonlyArray<[Rating, number]>): { relative: number[]; dir: string; cardId: CardId } {
+    const dir = tempDir();
+    const collection = open(dir);
+    const deck = ok(collection.createDeck("Deck", base));
+    const card = ok(collection.addCard({ deckId: deck.id, front: "card", back: "" }, base));
+    const relative: number[] = [];
+    for (const [rating, offset] of steps) {
+      const now = base + offset;
+      const next = due(collection, deck.id, now);
+      const dueAt = ok(collection.answer(card.id, rating, now, 0)).dueAt;
+      if (next !== null) assert.equal(dueAt, next.nextDue[RATING_KEY[rating]], `nextDue matches answer at ${offset}`);
+      relative.push(dueAt - base);
+    }
+    ok(collection.close());
+    return { relative, dir, cardId: card.id };
+  }
+
+  const HOUR = 60 * MINUTE;
+  // Reviews at 0 itself, and on both sides of UTC midnight (23:55 and 00:05 are one calendar day apart),
+  // so a shift that is not a whole number of days would change the elapsed days FSRS sees.
+  const steps: Array<[Rating, number]> = [
+    [Rating.Good, 0],
+    [Rating.Good, 10 * MINUTE],
+    [Rating.Good, 23 * HOUR + 55 * MINUTE],
+    [Rating.Good, DAY + 5 * MINUTE],
+    [Rating.Again, 5 * DAY + 23 * HOUR + 59 * MINUTE],
+    [Rating.Good, 6 * DAY + 1 * MINUTE],
+    [Rating.Easy, 20 * DAY + 12 * HOUR],
+    [Rating.Hard, 90 * DAY],
+  ];
+
+  test("a card created and reviewed at time 0 schedules, replays and matches nextDue", () => {
+    const { relative, dir, cardId } = run(0, steps);
+    assert.equal(relative[0], 10 * MINUTE, "Good on a new card: the 10 minute learning step from 0");
+    assert.deepEqual(storedState(dir, cardId).state, replayFromLog(dir, cardId));
+    const first = withRawDb(dir, (db) => db.prepare("SELECT reviewed_at FROM review_log ORDER BY seq LIMIT 1").get());
+    assert.equal(first?.reviewed_at, 0);
+  });
+
+  test("a new card created at 0 is studied, and answered, at a later now", () => {
+    const collection = open(tempDir());
+    const deck = ok(collection.createDeck("Deck", 0));
+    const zero = ok(collection.addCard({ deckId: deck.id, front: "zero", back: "" }, 0));
+    ok(collection.addCard({ deckId: deck.id, front: "later", back: "" }, 1));
+    const next = due(collection, null, 100);
+    assert.equal(next?.card.id, zero.id);
+    assert.equal(ok(collection.answer(zero.id, Rating.Good, 100, 0)).dueAt, next?.nextDue.good);
+    ok(collection.close());
+  });
+
+  test("shifting every time by whole days shifts every result by the same amount", async () => {
+    // A UTC day boundary, so base 0 and these bases put each review at the same time of day.
+    const aligned = Math.floor(T0 / DAY) * DAY;
+    const atZero = run(0, steps).relative;
+    for (const base of [DAY, 7 * DAY, aligned]) {
+      assert.deepEqual(run(base, steps).relative, atZero, `base ${base}`);
+    }
+    // And the results at 0 are ts-fsrs's own FSRS-6 preset, run where 0 is not involved.
+    const preset = await DefaultScheduler({ version: "FSRS-6", desiredRetention: 0.9 });
+    let card = preset.newCard({ now: new Date(aligned) });
+    const expected = steps.map(([grade, offset]) => {
+      card = preset.review({ card, grade, now: new Date(aligned + offset) }).card;
+      return card.dueAt.getTime() - aligned;
+    });
+    assert.deepEqual(atZero, expected);
   });
 });
 

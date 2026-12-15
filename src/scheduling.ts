@@ -72,21 +72,47 @@ export type StoredState = Omit<FsrsCard, "dueAt" | "lastReviewAt"> & {
   lastReviewAt: Millis | null;
 };
 
+const MS_PER_DAY = 86_400_000;
+
+/**
+ * Every time is moved this many whole days forward on its way into ts-fsrs, and back on its way out.
+ *
+ * ts-fsrs (through srs-kit's `isValidDate`) rejects a `Date` whose time is exactly 0, yet 0 is a valid
+ * `Millis`. Shifting by whole days changes nothing else: the FSRS-6 preset measures elapsed time in UTC
+ * calendar days (`dateDiffInDays`), and moving both ends by the same whole number of days keeps their
+ * UTC day difference; due times are `from + interval`, which shifts with `from`. The only time that
+ * still maps to 0 is `-TIME_SHIFT_DAYS` days, in the year 1696.
+ */
+export const TIME_SHIFT_DAYS = 100_000;
+const TIME_SHIFT = TIME_SHIFT_DAYS * MS_PER_DAY;
+
+function toDate(time: Millis): Date {
+  return new Date(time + TIME_SHIFT);
+}
+
+function fromDate(date: Date): Millis {
+  return date.getTime() - TIME_SHIFT;
+}
+
 function toStored(card: FsrsCard): StoredState {
-  return { ...card, dueAt: card.dueAt.getTime(), lastReviewAt: card.lastReviewAt?.getTime() ?? null };
+  return {
+    ...card,
+    dueAt: fromDate(card.dueAt),
+    lastReviewAt: card.lastReviewAt === null ? null : fromDate(card.lastReviewAt),
+  };
 }
 
 function fromStored(state: StoredState): FsrsCard {
   return {
     ...state,
-    dueAt: new Date(state.dueAt),
-    lastReviewAt: state.lastReviewAt === null ? null : new Date(state.lastReviewAt),
+    dueAt: toDate(state.dueAt),
+    lastReviewAt: state.lastReviewAt === null ? null : toDate(state.lastReviewAt),
   } as FsrsCard;
 }
 
 /** The state of a card that has never been reviewed. Its start is the card's creation time. */
 export function initialState(createdAt: Millis): StoredState {
-  return toStored(scheduler.newCard({ now: new Date(createdAt) }));
+  return toStored(scheduler.newCard({ now: toDate(createdAt) }));
 }
 
 /**
@@ -95,14 +121,14 @@ export function initialState(createdAt: Millis): StoredState {
  */
 export function review(state: StoredState, rating: Rating, now: Millis): StoredState | undefined {
   if (state.lastReviewAt !== null && now < state.lastReviewAt) return undefined;
-  return toStored(scheduler.review({ card: fromStored(state), grade: rating, now: new Date(now) }).card);
+  return toStored(scheduler.review({ card: fromStored(state), grade: rating, now: toDate(now) }).card);
 }
 
 /** When the card would next be due for each rating at `now` (rule 8). Same precondition as `review`. */
 export function preview(state: StoredState, now: Millis): NextDue {
   const due: Partial<Record<Rating, Millis>> = {};
-  for (const item of scheduler.preview({ card: fromStored(state), now: new Date(now) })) {
-    due[item.grade as Rating] = item.card.dueAt.getTime();
+  for (const item of scheduler.preview({ card: fromStored(state), now: toDate(now) })) {
+    due[item.grade as Rating] = fromDate(item.card.dueAt);
   }
   return { again: due[1]!, hard: due[2]!, good: due[3]!, easy: due[4]! };
 }

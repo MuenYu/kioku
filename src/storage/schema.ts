@@ -34,6 +34,38 @@ const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX cards_live_by_deck ON cards (deck_id, created_at, id) WHERE deleted_at IS NULL;
   `,
+  // 2: FSRS scheduling state and the append-only review log.
+  //
+  // `cards.fsrs_state` is the card's ts-fsrs state as JSON (times as Unix ms), NULL until the first
+  // review. It is a cache of replaying the card's `review_log` (rule 9); `answer` writes it together with
+  // `due_at`, which stays the column counts and `nextDue` query. `review_log.seq` orders a card's
+  // reviews for replay, because several reviews can share one `reviewed_at`. Triggers make the log
+  // append-only (rule 3).
+  `
+  ALTER TABLE cards ADD COLUMN fsrs_state TEXT CHECK (fsrs_state IS NULL OR json_valid(fsrs_state));
+
+  CREATE INDEX cards_live_by_due ON cards (due_at, created_at, id) WHERE deleted_at IS NULL;
+
+  CREATE TABLE review_log (
+    seq         INTEGER PRIMARY KEY,
+    card_id     TEXT NOT NULL REFERENCES cards (id),
+    rating      INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 4),
+    reviewed_at INTEGER NOT NULL,
+    duration_ms REAL NOT NULL CHECK (duration_ms >= 0)
+  ) STRICT;
+
+  CREATE INDEX review_log_by_card ON review_log (card_id, seq);
+
+  CREATE TRIGGER review_log_no_update BEFORE UPDATE ON review_log
+  BEGIN
+    SELECT RAISE(ABORT, 'review_log is append-only');
+  END;
+
+  CREATE TRIGGER review_log_no_delete BEFORE DELETE ON review_log
+  BEGIN
+    SELECT RAISE(ABORT, 'review_log is append-only');
+  END;
+  `,
 ];
 
 /** The schema version this code reads and writes. */

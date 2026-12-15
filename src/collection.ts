@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Result } from "better-result";
-import { Invalid, NotFound, NotImplementedError, StorageError, UnsupportedVersion } from "./errors.ts";
+import { Invalid, NotFound, StorageError, UnsupportedVersion } from "./errors.ts";
 import type {
   Card,
   CardEdit,
@@ -17,6 +17,8 @@ import type {
   Rating,
   ReviewOutcome,
 } from "./model.ts";
+import * as scheduling from "./scheduling.ts";
+import type { StoredState } from "./scheduling.ts";
 import * as media from "./storage/media.ts";
 import { migrate, SCHEMA_VERSION } from "./storage/schema.ts";
 import { uuidv7 } from "./uuid.ts";
@@ -35,6 +37,11 @@ interface CardRow {
   back: string;
   created_at: number;
   updated_at: number;
+}
+
+interface ScheduledCardRow extends CardRow {
+  due_at: number | null;
+  fsrs_state: string | null;
 }
 
 interface DeckSummaryRow extends DeckRow {
@@ -59,6 +66,25 @@ function toCard(row: CardRow): Card {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/**
+ * The card's scheduling state. A card without a stored state has never been answered; it starts from
+ * its creation time.
+ */
+function stateOf(row: ScheduledCardRow): StoredState {
+  return row.fsrs_state === null
+    ? scheduling.initialState(row.created_at)
+    : (JSON.parse(row.fsrs_state) as StoredState);
+}
+
+/** `answer` takes plain JavaScript values too, so the types are checked at runtime. */
+function isRating(rating: unknown): rating is Rating {
+  return rating === 1 || rating === 2 || rating === 3 || rating === 4;
+}
+
+function isDuration(durationMs: unknown): durationMs is number {
+  return typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;
 }
 
 /** Rule 5: non-empty after trimming. The value is stored as given. */
@@ -312,24 +338,81 @@ export class Collection {
     });
   }
 
-  /** The next card to study in `deckId`, or across all decks when `deckId` is `null`. Never writes. */
+  /**
+   * The next card to study in `deckId`, or across all live decks when `deckId` is `null` (rule 8): due
+   * reviewed cards first by `dueAt`, then new cards by `createdAt`; ties fall back to `createdAt`, then
+   * `id`. Never writes.
+   */
   nextDue(deckId: DeckId | null, now: Millis): Result<DueCard | null, NotFound | StorageError> {
-    void deckId;
-    void now;
-    throw new NotImplementedError("Collection.nextDue");
+    return this.#read("cannot find the next due card", (db): Result<DueCard | null, NotFound> => {
+      if (deckId !== null && this.#liveDeck(db, deckId) === undefined) return Result.err(deckNotFound(deckId));
+      // Cards of a deleted deck are tombstoned with it, so `deleted_at IS NULL` also excludes them.
+      const inDeck = deckId === null ? "" : "AND deck_id = :deckId";
+      const inDeckParams = deckId === null ? {} : { deckId };
+      const due = db
+        .prepare(
+          `SELECT ${CARD_COLUMNS}, due_at, fsrs_state FROM cards
+            WHERE deleted_at IS NULL AND due_at <= :now ${inDeck}
+            ORDER BY due_at, created_at, id
+            LIMIT 1`,
+        )
+        .get({ ...inDeckParams, now }) as ScheduledCardRow | undefined;
+      const row =
+        due ??
+        (db
+          .prepare(
+            `SELECT ${CARD_COLUMNS}, due_at, fsrs_state FROM cards
+              WHERE deleted_at IS NULL AND due_at IS NULL ${inDeck}
+              ORDER BY created_at, id
+              LIMIT 1`,
+          )
+          .get(inDeckParams) as ScheduledCardRow | undefined);
+      if (row === undefined) return Result.ok(null);
+      return Result.ok({
+        card: toCard(row),
+        isNew: row.due_at === null,
+        nextDue: scheduling.preview(stateOf(row), now),
+      });
+    });
   }
 
+  /**
+   * Records a review of `cardId` at `now` (rule 9): appends one review log entry and stores the card's
+   * new scheduling state and `dueAt`.
+   */
   answer(
     cardId: CardId,
     rating: Rating,
     now: Millis,
     durationMs: number,
   ): Result<ReviewOutcome, NotFound | Invalid | StorageError> {
-    void cardId;
-    void rating;
-    void now;
-    void durationMs;
-    throw new NotImplementedError("Collection.answer");
+    return this.#write("cannot answer card", (db): Result<ReviewOutcome, NotFound | Invalid> => {
+      const row = db
+        .prepare(`SELECT ${CARD_COLUMNS}, due_at, fsrs_state FROM cards WHERE id = ? AND deleted_at IS NULL`)
+        .get(cardId) as ScheduledCardRow | undefined;
+      if (row === undefined) return Result.err(cardNotFound(cardId));
+      if (!isRating(rating)) return Result.err(new Invalid({ message: `rating ${String(rating)} is not 1-4` }));
+      if (!isDuration(durationMs)) {
+        return Result.err(new Invalid({ message: `durationMs ${String(durationMs)} is not a finite number >= 0` }));
+      }
+      const next = scheduling.review(stateOf(row), rating, now);
+      if (next === undefined) {
+        return Result.err(new Invalid({ message: `now ${now} is earlier than the card's last review` }));
+      }
+      db.prepare("INSERT INTO review_log (card_id, rating, reviewed_at, duration_ms) VALUES (?, ?, ?, ?)").run(
+        cardId,
+        rating,
+        now,
+        durationMs,
+      );
+      db.prepare("UPDATE cards SET due_at = ?, fsrs_state = ?, updated_at = ? WHERE id = ?").run(
+        next.dueAt,
+        JSON.stringify(next),
+        now,
+        cardId,
+      );
+      return Result.ok({ cardId, rating, reviewedAt: now, dueAt: next.dueAt });
+    });
   }
 
   /** Stores `bytes` as `media/<sha256>.<ext>` (rule 10). Identical bytes give the same reference. */

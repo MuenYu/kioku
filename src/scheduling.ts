@@ -80,8 +80,8 @@ const MS_PER_DAY = 86_400_000;
  * ts-fsrs (through srs-kit's `isValidDate`) rejects a `Date` whose time is exactly 0, yet 0 is a valid
  * `Millis`. Shifting by whole days changes nothing else: the FSRS-6 preset measures elapsed time in UTC
  * calendar days (`dateDiffInDays`), and moving both ends by the same whole number of days keeps their
- * UTC day difference; due times are `from + interval`, which shifts with `from`. The only time that
- * still maps to 0 is `-TIME_SHIFT_DAYS` days, in the year 1696.
+ * UTC day difference; due times are `from + interval`, which shifts with `from`. Contract rule 1 limits
+ * times to `0 ≤ ms < 2^48`; shifted, that range stays clear of 0 and inside what a `Date` can hold.
  */
 export const TIME_SHIFT_DAYS = 100_000;
 const TIME_SHIFT = TIME_SHIFT_DAYS * MS_PER_DAY;

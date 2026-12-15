@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Result } from "better-result";
 import { Invalid, NotFound, NotImplementedError, StorageError, UnsupportedVersion } from "./errors.ts";
@@ -17,6 +17,7 @@ import type {
   Rating,
   ReviewOutcome,
 } from "./model.ts";
+import * as media from "./storage/media.ts";
 import { migrate, SCHEMA_VERSION } from "./storage/schema.ts";
 import { uuidv7 } from "./uuid.ts";
 
@@ -86,9 +87,12 @@ function storageError(action: string, cause: unknown): StorageError {
  */
 export class Collection {
   #db: DatabaseSync | null;
+  /** Absolute path of `dir/media`. */
+  readonly #mediaDir: string;
 
-  private constructor(db: DatabaseSync) {
+  private constructor(db: DatabaseSync, mediaDir: string) {
     this.#db = db;
+    this.#mediaDir = mediaDir;
   }
 
   /** Opens the collection in `dir`, creating the database and media directory when missing. */
@@ -107,7 +111,7 @@ export class Collection {
         db.close();
         return Result.err(new UnsupportedVersion({ found, supported: SCHEMA_VERSION }));
       }
-      return Result.ok(new Collection(db));
+      return Result.ok(new Collection(db, resolve(dir, "media")));
     } catch (cause) {
       try {
         db.close();
@@ -328,16 +332,16 @@ export class Collection {
     throw new NotImplementedError("Collection.answer");
   }
 
+  /** Stores `bytes` as `media/<sha256>.<ext>` (rule 10). Identical bytes give the same reference. */
   addMedia(bytes: Uint8Array, ext: string): Result<MediaRef, Invalid | StorageError> {
-    void bytes;
-    void ext;
-    throw new NotImplementedError("Collection.addMedia");
+    this.#handle();
+    return media.addMedia(this.#mediaDir, bytes, ext);
   }
 
   /** Absolute path of a stored media file. */
   mediaPath(ref: MediaRef): Result<string, Invalid | NotFound | StorageError> {
-    void ref;
-    throw new NotImplementedError("Collection.mediaPath");
+    this.#handle();
+    return media.mediaPath(this.#mediaDir, ref);
   }
 
   /** Releases the database handle. Any later call on this instance is a programming error. */

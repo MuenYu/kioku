@@ -53,6 +53,8 @@ Notes on the unions:
   `CardEdit` fields left out are unchanged.
 - `answer` returns `Invalid` when `rating` is not 1–4 or `durationMs` is not a finite number ≥ 0 (callers in
   plain JavaScript can pass such values).
+  It also returns `Invalid` when `now` is earlier than the card's last review, since FSRS cannot schedule a
+  negative elapsed time; nothing is written.
 
 ## Rules
 

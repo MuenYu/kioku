@@ -1,0 +1,23 @@
+{
+  "name": "kioku-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experimental TypeScript port of the kioku-core contract (storage, scheduling, media).",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "better-result": "^3.0.1",
+    "ts-fsrs": "^6.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

@@ -357,13 +357,23 @@ describe("timestamps and ids (rules 1 and 2)", () => {
   });
 
   test("the source has no clock reads", () => {
+    // Forbids the forms that read the clock: `Date.now`, `new Date()` and `new Date` without arguments, and
+    // `Date()` called without `new`. `new Date(ms)` converts a given time and is allowed (ts-fsrs takes `Date`s).
+    const clockRead =
+      /Date\.now|new\s+Date\s*\(\s*\)|new\s+Date\b(?!\s*\()|(?<!new\s+)\bDate\s*\(|performance\.now|process\.hrtime|randomUUIDv7\(/;
+    for (const read of ["Date.now()", "new Date()", "new Date( )", "new Date;", "Date()", "x = Date ()"]) {
+      assert.match(read, clockRead, read);
+    }
+    for (const convert of ["new Date(ms)", "new Date(state.dueAt)", "new  Date (0)", "toDate(x)", "isValidDate(x)"]) {
+      assert.doesNotMatch(convert, clockRead, convert);
+    }
     const sources = readdirSync(new URL("../src", import.meta.url), { recursive: true, encoding: "utf8" }).filter(
       (file) => file.endsWith(".ts"),
     );
     assert.ok(sources.length > 0);
     for (const file of sources) {
       const code = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
-      assert.doesNotMatch(code, /Date\.now|new Date\b|performance\.now|process\.hrtime|randomUUIDv7\(/, file);
+      assert.doesNotMatch(code, clockRead, file);
     }
   });
 });

@@ -100,9 +100,22 @@ describe("open and close (rule 6)", () => {
   test("using a collection after close is a programming error and throws", () => {
     const collection = open(tempDir());
     ok(collection.close());
-    assert.throws(() => collection.listDecks(0), /closed/);
-    assert.throws(() => collection.createDeck("x", 0), /closed/);
-    assert.throws(() => collection.close(), /closed/);
+    const missing = "01890000-0000-7000-8000-000000000000";
+    // Inputs that would otherwise be Invalid or NotFound: the closed check comes first.
+    const calls: Array<[string, () => unknown]> = [
+      ["listDecks", () => collection.listDecks(0)],
+      ["createDeck", () => collection.createDeck("x", 0)],
+      ["createDeck blank", () => collection.createDeck(" ", 0)],
+      ["renameDeck blank", () => collection.renameDeck(missing, " ", 0)],
+      ["deleteDeck", () => collection.deleteDeck(missing, 0)],
+      ["listCards", () => collection.listCards(missing)],
+      ["getCard", () => collection.getCard(missing)],
+      ["addCard blank", () => collection.addCard({ deckId: missing, front: " ", back: "" }, 0)],
+      ["updateCard blank", () => collection.updateCard(missing, { front: " " }, 0)],
+      ["deleteCard", () => collection.deleteCard(missing, 0)],
+      ["close", () => collection.close()],
+    ];
+    for (const [name, call] of calls) assert.throws(call, /closed/, name);
   });
 
   test("closing and reopening keeps decks, cards and tombstones intact", () => {
@@ -288,14 +301,20 @@ describe("timestamps and ids (rules 1 and 2)", () => {
     assert.deepEqual([deck.createdAt, deck.updatedAt], [100, 100]);
     const renamed = ok(collection.renameDeck(deck.id, "Renamed", 200));
     assert.deepEqual(renamed, { id: deck.id, name: "Renamed", createdAt: 100, updatedAt: 200 });
+    // Each write is checked against what was stored, before a later write can overwrite it.
+    assert.deepEqual(ok(collection.listDecks(200)).map((s) => s.deck), [renamed]);
 
     const other = ok(collection.createDeck("Other", 250));
     const card = ok(collection.addCard({ deckId: deck.id, front: "f", back: "b" }, 300));
     assert.deepEqual([card.createdAt, card.updatedAt], [300, 300]);
+    assert.deepEqual(ok(collection.getCard(card.id)), card);
+    assert.deepEqual(ok(collection.listDecks(300)).map((s) => s.deck), [renamed, other]);
     const edited = ok(collection.updateCard(card.id, { front: "f2" }, 400));
     assert.deepEqual(edited, { ...card, front: "f2", updatedAt: 400 });
+    assert.deepEqual(ok(collection.getCard(card.id)), edited);
     const moved = ok(collection.updateCard(card.id, { deckId: other.id }, 500));
     assert.deepEqual(moved, { ...edited, deckId: other.id, updatedAt: 500 });
+    assert.deepEqual(ok(collection.getCard(card.id)), moved);
     const touched = ok(collection.updateCard(card.id, {}, 600));
     assert.deepEqual(touched, { ...moved, updatedAt: 600 }, "an empty edit is still a write");
     assert.deepEqual(ok(collection.getCard(card.id)), touched);

@@ -195,8 +195,8 @@ export class Collection {
   }
 
   createDeck(name: string, now: Millis): Result<Deck, Invalid | StorageError> {
-    if (isBlank(name)) return Result.err(new Invalid({ message: "deck name is empty" }));
-    return this.#write("cannot create deck", (db) => {
+    return this.#write("cannot create deck", (db): Result<Deck, Invalid> => {
+      if (isBlank(name)) return Result.err(new Invalid({ message: "deck name is empty" }));
       const deck: Deck = { id: uuidv7(now), name, createdAt: now, updatedAt: now };
       db.prepare("INSERT INTO decks (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)").run(
         deck.id,

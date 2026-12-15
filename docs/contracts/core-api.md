@@ -85,9 +85,14 @@ Notes on the unions:
 | PR | Scope | Builds on |
 | --- | --- | --- |
 | PR0 | This contract, types, CI, smoke tests | `lab/node-core` |
-| PR1 | Storage: `open`/`close`, decks, cards (rules 1–7) | PR0 |
+| PR1 | Storage: `open`/`close`, decks, cards, all `DeckSummary` counts (`total`, `new`, `due`) (rules 1–7) | PR0 |
 | PR2 | Media: `addMedia`, `mediaPath` (rule 10) | PR1 |
-| PR3 | Scheduling: `nextDue`, `answer`, `DeckSummary` due counts (rules 8–9) | PR2 |
+| PR3 | Scheduling: `nextDue`, `answer` (rules 8–9) | PR2 |
 
 PR1–PR3 form a linear stack created with `gh stack init --base lab/node-core` after PR0 merges. Each rule is
 backed by at least one test in the PR that implements it.
+
+`DeckSummary` counts belong to PR1. Its tests build a reviewed card with `dueAt = 100` before `answer` exists
+(how they build it is PR1's choice, e.g. writing the database directly or an internal test helper), and check
+that `listDecks(99)` reports `due = 0` and `listDecks(100)` reports `due = 1`. PR3 only verifies that the counts
+follow `answer`.

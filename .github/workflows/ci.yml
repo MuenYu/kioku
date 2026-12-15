@@ -1,8 +1,9 @@
 name: CI
 
+# Runs on every pull request: PR0 and PR1 target lab/node-core, but stacked PRs (PR2, PR3) target the branch of
+# the PR below them. PRs into main never see this file, because it exists only on the lab branch.
 on:
   pull_request:
-    branches: [lab/node-core]
 
 concurrency:
   group: ci-${{ github.ref }}

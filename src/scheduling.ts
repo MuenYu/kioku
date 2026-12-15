@@ -26,7 +26,7 @@ export const DESIRED_RETENTION = 0.9;
  * `DefaultScheduler` is async (it loads the model with a dynamic import), while this API is synchronous.
  * The middleware list and config match that preset (`test/scheduling.test.ts` checks it), except that
  * the fuzzing middleware is left out. Fuzz is off in the preset anyway, but the middleware still gives
- * every new card a random `cardId` (`crypto.randomUUID`), and falls back to `Date.now()` as a fuzz seed;
+ * every new card a random `cardId` (`crypto.randomUUID`), and seeds its fuzz from the system clock when no seed is given;
  * without it, the scheduling state is a pure function of the card's creation time and its review log.
  */
 const scheduler = defineScheduler({ model: FSRS6Model, chrono: dateChrono })

@@ -34,15 +34,38 @@ function isRegularFile(path: string): boolean {
   }
 }
 
-/** Writes `bytes` to a new file at `path`, flushed to disk before it is closed. */
-function writeNewFile(path: string, bytes: Uint8Array): void {
-  const fd = openSync(path, "wx");
+/**
+ * Throws unless `mediaDir` is a real directory. A symlink (or anything else) at `dir/media` could
+ * point outside the collection, so it is not used. This is checked on every call, not held: a
+ * directory swapped between the check and the use is not detected.
+ */
+function assertMediaDir(mediaDir: string): void {
+  if (!lstatSync(mediaDir).isDirectory()) throw new Error(`${mediaDir} is not a directory`);
+}
+
+/**
+ * Writes `bytes` to the new file `temp`, flushed to disk, then renames it to `target`. On failure the
+ * temporary file is removed, but only when this call created it: `wx` fails on an existing file,
+ * which belongs to someone else.
+ */
+function writeAtomically(temp: string, target: string, bytes: Uint8Array): void {
+  const fd = openSync(temp, "wx");
   try {
-    let written = 0;
-    while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      let written = 0;
+      while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, target);
+  } catch (cause) {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Report the write failure, not the cleanup failure.
+    }
+    throw cause;
   }
 }
 
@@ -59,21 +82,12 @@ export function addMedia(mediaDir: string, bytes: Uint8Array, ext: string): Resu
   }
   const fileName = `${createHash("sha256").update(bytes).digest("hex")}.${ext.toLowerCase()}`;
   const target = join(mediaDir, fileName);
-  let temp: string | undefined;
   try {
+    assertMediaDir(mediaDir);
     if (isRegularFile(target)) return Result.ok({ fileName });
-    temp = join(mediaDir, `.${fileName}.${randomBytes(8).toString("hex")}.tmp`);
-    writeNewFile(temp, bytes);
-    renameSync(temp, target);
+    writeAtomically(join(mediaDir, `.${fileName}.${randomBytes(8).toString("hex")}.tmp`), target, bytes);
     return Result.ok({ fileName });
   } catch (cause) {
-    if (temp !== undefined) {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // Report the write failure, not the cleanup failure.
-      }
-    }
     return Result.err(storageError(`cannot store media ${fileName}`, cause));
   }
 }
@@ -81,7 +95,8 @@ export function addMedia(mediaDir: string, bytes: Uint8Array, ext: string): Resu
 /**
  * The absolute path of a stored media file. Only `<64 lowercase hex>.<ext>` is accepted, so the
  * name has no separator or `..` and the path stays inside `mediaDir`. A symlink is not a stored
- * file and gives `NotFound`, so the result never points outside the directory either.
+ * file and gives `NotFound`, and `mediaDir` itself must be a real directory (else `StorageError`), so
+ * the result never points outside the directory either.
  */
 export function mediaPath(mediaDir: string, ref: MediaRef): Result<string, Invalid | NotFound | StorageError> {
   const { fileName } = ref;
@@ -90,6 +105,7 @@ export function mediaPath(mediaDir: string, ref: MediaRef): Result<string, Inval
   }
   const path = join(mediaDir, fileName);
   try {
+    assertMediaDir(mediaDir);
     return isRegularFile(path) ? Result.ok(path) : Result.err(new NotFound({ message: `media ${fileName} not found` }));
   } catch (cause) {
     return Result.err(storageError(`cannot read media ${fileName}`, cause));

@@ -1,16 +1,30 @@
 // PR2: media (contract rule 10). Tests never sleep or read the clock.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
-import { afterEach, describe, test } from "node:test";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { afterEach, describe, mock, test } from "node:test";
 import { Collection, Invalid, NotFound, StorageError } from "kioku-core";
 import type { MediaRef } from "kioku-core";
 
 const dirs: string[] = [];
 
 afterEach(() => {
+  mock.restoreAll();
+  syncBuiltinESMExports();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -38,6 +52,23 @@ function assertErr(
 ): void {
   assert.ok(result.isErr(), `${label ?? ""}: expected Err`);
   assert.ok(kind.is(result.error), `${label ?? ""}: expected ${kind.name}, got ${String(result.error)}`);
+}
+
+/** The real `node:fs` functions, for use inside mocks. */
+const real = {
+  openSync: fs.openSync,
+  writeSync: fs.writeSync,
+  fsyncSync: fs.fsyncSync,
+  renameSync: fs.renameSync,
+};
+
+/**
+ * Replaces `fs[name]` for the code under test. The implementation imports named `node:fs` exports,
+ * which only see the replacement after `syncBuiltinESMExports`. `afterEach` restores them.
+ */
+function mockFs<K extends keyof typeof real>(name: K, impl: (typeof real)[K]): void {
+  mock.method(fs, name, impl);
+  syncBuiltinESMExports();
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -172,6 +203,131 @@ describe("addMedia (rule 10)", () => {
     assert.equal(readFileSync(outside, "utf8"), "outside");
     ok(collection.close());
   });
+});
+
+describe("atomic media writes (rule 10)", () => {
+  test("the target only appears by renaming a complete temporary file from the same directory", () => {
+    const dir = tempDir();
+    const mediaDir = join(dir, "media");
+    const collection = open(dir);
+    const bytes = new Uint8Array(256 * 1024).map((_, i) => (i * 7) % 256);
+    const target = join(mediaDir, `${sha256(bytes)}.bin`);
+    const opened: string[] = [];
+    const renames: Array<[string, string]> = [];
+    mockFs("openSync", ((path: fs.PathLike, ...rest: [never]) => {
+      opened.push(String(path));
+      return real.openSync(path, ...rest);
+    }) as typeof real.openSync);
+    mockFs("renameSync", (from, to) => {
+      renames.push([String(from), String(to)]);
+      // At the moment of the rename the temporary file is complete and the target does not exist.
+      assert.equal(to, target);
+      assert.equal(dirname(String(from)), mediaDir);
+      assert.ok(basename(String(from)).startsWith("."), "temporary file names start with a dot");
+      assert.deepEqual(new Uint8Array(readFileSync(from)), bytes);
+      assert.ok(!existsSync(target), "target exists before the rename");
+      real.renameSync(from, to);
+    });
+
+    ok(collection.addMedia(bytes, "bin"));
+    assert.equal(renames.length, 1);
+    assert.ok(!opened.includes(target), "the target is never opened for writing");
+    assert.deepEqual(readdirSync(mediaDir), [basename(target)]);
+    assert.deepEqual(new Uint8Array(readFileSync(target)), bytes);
+    ok(collection.close());
+  });
+
+  for (const failing of ["writeSync", "fsyncSync", "renameSync"] as const) {
+    test(`a write that fails in ${failing} never creates the target and removes its temporary file`, () => {
+      const dir = tempDir();
+      const mediaDir = join(dir, "media");
+      const collection = open(dir);
+      const bytes = new Uint8Array(1000).fill(42);
+      let renamed = false;
+      const fail = (): never => {
+        throw Object.assign(new Error(`${failing} failed`), { code: "EIO" });
+      };
+      if (failing === "writeSync") {
+        // Write half of the bytes, then fail.
+        let calls = 0;
+        mockFs("writeSync", ((fd: number, buffer: Uint8Array, offset: number) => {
+          calls += 1;
+          if (calls > 1) fail();
+          return real.writeSync(fd, buffer, offset, buffer.length / 2);
+        }) as typeof real.writeSync);
+      } else if (failing === "fsyncSync") {
+        mockFs("fsyncSync", fail);
+      } else {
+        mockFs("renameSync", fail);
+      }
+      if (failing !== "renameSync") {
+        mockFs("renameSync", (from, to) => {
+          renamed = true;
+          real.renameSync(from, to);
+        });
+      }
+
+      const result = collection.addMedia(bytes, "bin");
+      assertErr(result, StorageError, failing);
+      assert.ok(!renamed, "nothing was renamed into place");
+      assert.deepEqual(readdirSync(mediaDir), [], "no target and no temporary file");
+      mock.restoreAll();
+      syncBuiltinESMExports();
+      assertErr(collection.mediaPath({ fileName: `${sha256(bytes)}.bin` }), NotFound, failing);
+      ok(collection.close());
+    });
+  }
+
+  test("an existing file at the temporary name is someone else's and is not removed", () => {
+    const dir = tempDir();
+    const mediaDir = join(dir, "media");
+    const collection = open(dir);
+    let squatted: string | undefined;
+    mockFs("openSync", ((path: fs.PathLike, flags: fs.OpenMode, ...rest: [never]) => {
+      if (flags === "wx") {
+        squatted = String(path);
+        writeFileSync(squatted, "someone else's file");
+      }
+      return real.openSync(path, flags, ...rest);
+    }) as typeof real.openSync);
+
+    assertErr(collection.addMedia(PNG, "png"), StorageError);
+    assert.ok(squatted !== undefined);
+    assert.equal(readFileSync(squatted, "utf8"), "someone else's file");
+    assert.deepEqual(readdirSync(mediaDir), [basename(squatted)]);
+    ok(collection.close());
+  });
+});
+
+describe("the media directory itself (rule 10)", () => {
+  const replacements: Array<[string, (mediaDir: string, outside: string) => void]> = [
+    ["a symlink to a directory outside the collection", (mediaDir, outside) => symlinkSync(outside, mediaDir)],
+    ["a regular file", (mediaDir) => writeFileSync(mediaDir, "")],
+    ["missing", () => {}],
+  ];
+  for (const [label, replace] of replacements) {
+    test(`when dir/media is ${label}, addMedia and mediaPath are StorageError and touch nothing outside`, () => {
+      const dir = tempDir();
+      const outside = join(tempDir(), "outside");
+      mkdirSync(outside);
+      const fileName = `${sha256(PNG)}.png`;
+      writeFileSync(join(outside, fileName), "outside");
+      const collection = open(dir);
+      const mediaDir = join(dir, "media");
+      rmSync(mediaDir, { recursive: true });
+      replace(mediaDir, outside);
+
+      assertErr(collection.addMedia(PNG, "png"), StorageError, "addMedia");
+      assertErr(collection.addMedia(new Uint8Array([1]), "png"), StorageError, "addMedia new bytes");
+      assertErr(collection.mediaPath({ fileName }), StorageError, "mediaPath");
+      assert.deepEqual(readdirSync(outside), [fileName]);
+      assert.equal(readFileSync(join(outside, fileName), "utf8"), "outside");
+      // Input is still checked first.
+      assertErr(collection.addMedia(PNG, ""), Invalid, "invalid ext");
+      assertErr(collection.mediaPath({ fileName: "../x" }), Invalid, "invalid name");
+      ok(collection.close());
+    });
+  }
 });
 
 describe("mediaPath (rule 10)", () => {

@@ -71,6 +71,15 @@ function mockFs<K extends keyof typeof real>(name: K, impl: (typeof real)[K]): v
   syncBuiltinESMExports();
 }
 
+/**
+ * Compares file contents with the expected bytes by length and `Buffer.equals`. `deepEqual` on large
+ * byte arrays builds a diff that can exhaust memory when the assertion fails.
+ */
+function assertSameBytes(actual: Buffer, expected: Uint8Array, label = "bytes"): void {
+  assert.equal(actual.length, expected.length, `${label}: length`);
+  assert.ok(actual.equals(expected), `${label}: content differs`);
+}
+
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -96,7 +105,7 @@ describe("addMedia (rule 10)", () => {
       const path = ok(collection.mediaPath(ref));
       assert.ok(isAbsolute(path));
       assert.equal(path, join(dir, "media", ref.fileName));
-      assert.deepEqual(new Uint8Array(readFileSync(path)), bytes);
+      assertSameBytes(readFileSync(path), bytes);
     }
     ok(collection.close());
   });
@@ -108,7 +117,7 @@ describe("addMedia (rule 10)", () => {
     const second = ok(collection.addMedia(new Uint8Array(PNG), "PNG"));
     assert.deepEqual(second, first);
     assert.deepEqual(readdirSync(join(dir, "media")), [first.fileName]);
-    assert.deepEqual(new Uint8Array(readFileSync(ok(collection.mediaPath(first)))), PNG);
+    assertSameBytes(readFileSync(ok(collection.mediaPath(first))), PNG);
     // Same bytes under another extension is another file.
     const jpg = ok(collection.addMedia(PNG, "jpg"));
     assert.notEqual(jpg.fileName, first.fileName);
@@ -121,7 +130,7 @@ describe("addMedia (rule 10)", () => {
     const ref = ok(before.addMedia(PNG, "png"));
     ok(before.close());
     const after = open(dir);
-    assert.deepEqual(new Uint8Array(readFileSync(ok(after.mediaPath(ref)))), PNG);
+    assertSameBytes(readFileSync(ok(after.mediaPath(ref))), PNG);
     ok(after.close());
   });
 
@@ -199,7 +208,7 @@ describe("addMedia (rule 10)", () => {
     assert.equal(ok(collection.addMedia(PNG, "png")).fileName, fileName);
     const path = ok(collection.mediaPath({ fileName }));
     assert.ok(lstatSync(path).isFile());
-    assert.deepEqual(new Uint8Array(readFileSync(path)), PNG);
+    assertSameBytes(readFileSync(path), PNG);
     assert.equal(readFileSync(outside, "utf8"), "outside");
     ok(collection.close());
   });
@@ -224,7 +233,7 @@ describe("atomic media writes (rule 10)", () => {
       assert.equal(to, target);
       assert.equal(dirname(String(from)), mediaDir);
       assert.ok(basename(String(from)).startsWith("."), "temporary file names start with a dot");
-      assert.deepEqual(new Uint8Array(readFileSync(from)), bytes);
+      assertSameBytes(readFileSync(from), bytes, "temporary file at rename");
       assert.ok(!existsSync(target), "target exists before the rename");
       real.renameSync(from, to);
     });
@@ -233,7 +242,7 @@ describe("atomic media writes (rule 10)", () => {
     assert.equal(renames.length, 1);
     assert.ok(!opened.includes(target), "the target is never opened for writing");
     assert.deepEqual(readdirSync(mediaDir), [basename(target)]);
-    assert.deepEqual(new Uint8Array(readFileSync(target)), bytes);
+    assertSameBytes(readFileSync(target), bytes);
     ok(collection.close());
   });
 

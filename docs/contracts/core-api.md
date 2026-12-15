@@ -76,9 +76,10 @@ Notes on the unions:
 9. `answer` appends one review log entry and updates the card's scheduling state. That state must equal the
    state obtained by replaying the card's review log from scratch.
 10. Media is stored as `media/<sha256 hex>.<ext>`. `ext` is lowercased and must match `[a-z0-9]{1,10}`, otherwise
-    `Invalid`. The write is atomic. Identical bytes give the same `MediaRef`. `mediaPath` only accepts file names
-    of the form `<64 lowercase hex>.<ext>` (otherwise `Invalid`), can never resolve to a file outside the media
-    directory, and returns `NotFound` when the file does not exist.
+    `Invalid`. The write is atomic. Identical bytes give the same `MediaRef`; because `ext` is part of the file
+    name, this means identical bytes with the same lowercased `ext` (the same bytes under another `ext` are another
+    file). `mediaPath` only accepts file names of the form `<64 lowercase hex>.<ext>` (otherwise `Invalid`), can
+    never resolve to a file outside the media directory, and returns `NotFound` when the file does not exist.
 
 ## Delivery
 

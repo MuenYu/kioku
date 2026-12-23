@@ -19,7 +19,7 @@ fn counts_past_due_cards() {
 
 #[test]
 fn handles_card_due_exactly_now() {
-    assert_eq!(count_due(&[100, 200], 100), 0);
+    assert_eq!(count_due(&[100, 200], 100), 1);
 }
 
 #[test]

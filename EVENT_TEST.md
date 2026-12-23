@@ -1,2 +1,2 @@
-head
-x
+line one
+line 2

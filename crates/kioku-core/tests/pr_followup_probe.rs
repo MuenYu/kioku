@@ -8,7 +8,7 @@ fn count_due(due_at: &[Millis], now: Millis) -> usize {
 }
 
 /// Cards that are due now or become due within the next `days` days.
-fn count_due_within(due_at: &[Millis], now: Millis, days: i64) -> usize {
+fn count_due_by_day(due_at: &[Millis], now: Millis, days: i64) -> usize {
     count_due(due_at, now + days * 86_400_000)
 }
 
@@ -23,7 +23,12 @@ fn handles_card_due_exactly_now() {
 }
 
 #[test]
+fn counts_nothing_for_an_empty_slice() {
+    assert_eq!(count_due(&[], 100), 0);
+}
+
+#[test]
 fn counts_cards_due_within_a_week() {
     let eight_days = 8 * 86_400_000;
-    assert_eq!(count_due_within(&[0, 1_000, eight_days], 0, 7), 2);
+    assert_eq!(count_due_by_day(&[0, 1_000, eight_days], 0, 7), 2);
 }

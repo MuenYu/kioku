@@ -16,7 +16,7 @@ fn count_due_by_day(due_at: &[Millis], now: Millis, days: i64) -> usize {
 
 #[test]
 fn counts_past_due_cards() {
-    assert_eq!(count_due(&[10, 20, 25], 30), 3);
+    assert_eq!(count_due(&[10, 20, 25, 40], 30), 3);
 }
 
 #[test]

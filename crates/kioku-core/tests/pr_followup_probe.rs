@@ -8,5 +8,5 @@ fn count_due(due_at: &[Millis], now: Millis) -> usize {
 
 #[test]
 fn counts_past_due_cards() {
-    assert_eq!(count_due(&[10, 20], 30), 2);
+    assert_eq!(count_due(&[10, 20, 40], 30), 2);
 }

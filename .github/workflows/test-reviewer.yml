@@ -1,0 +1,41 @@
+# TEST ONLY. Posts reviewer comments as github-actions[bot] on the throwaway PR from
+# test/cindy-pr-followup. Removed from the branch before the merge test.
+name: Test reviewer
+
+on:
+  pull_request:
+    types: [assigned, unassigned]
+    branches: [test/cindy-pr-base]
+
+permissions: {}
+
+jobs:
+  comment:
+    if: github.head_ref == 'test/cindy-pr-followup'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      FILE: crates/kioku-core/tests/pr_followup_probe.rs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Plain PR comment
+        if: github.event.action == 'assigned'
+        run: |
+          gh api "repos/$REPO/issues/$PR/comments" -f body='[TEST reviewer] Please also add a test that `count_due` returns 0 for an empty slice.'
+      - name: Inline review comments
+        if: github.event.action == 'unassigned'
+        run: |
+          inline() {
+            line=$(grep -nF -m1 "$1" "$FILE" | cut -d: -f1)
+            gh api "repos/$REPO/pulls/$PR/comments" -f commit_id="$HEAD" -f path="$FILE" -F line="$line" -f side=RIGHT -f body="$2"
+          }
+          inline 'now + days *' '[TEST reviewer] `86_400_000` is a magic number and it is repeated below. Please extract a named constant.'
+          inline 'due <= now' '[TEST reviewer] This should be `due < now`: a card due exactly at `now` is not due yet. Please change the comparison.'
